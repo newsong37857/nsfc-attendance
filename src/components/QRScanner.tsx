@@ -10,6 +10,42 @@ type ScanResult = {
   error?: string;
 };
 
+type QueuedCheckin = {
+  personId: string;
+  eventId: string;
+  timestamp: number;
+};
+
+const QUEUE_KEY = "nsfc_checkin_queue";
+
+function getQueue(): QueuedCheckin[] {
+  try {
+    return JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+
+function saveQueue(queue: QueuedCheckin[]) {
+  localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+}
+
+function addToQueue(item: QueuedCheckin) {
+  const queue = getQueue();
+  // Avoid duplicates (same person + event)
+  if (!queue.some((q) => q.personId === item.personId && q.eventId === item.eventId)) {
+    queue.push(item);
+    saveQueue(queue);
+  }
+}
+
+function removeFromQueue(personId: string, eventId: string) {
+  const queue = getQueue().filter(
+    (q) => !(q.personId === personId && q.eventId === eventId)
+  );
+  saveQueue(queue);
+}
+
 export default function QRScanner({ eventId }: { eventId: string }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -17,11 +53,59 @@ export default function QRScanner({ eventId }: { eventId: string }) {
   const scanningRef = useRef(false);
   const lastScannedRef = useRef<string>("");
   const cooldownRef = useRef(false);
+  const retryingRef = useRef(false);
 
   const [status, setStatus] = useState<"idle" | "scanning" | "success" | "error">("idle");
   const [message, setMessage] = useState("");
   const [personName, setPersonName] = useState("");
   const [cameraError, setCameraError] = useState("");
+  const [queueCount, setQueueCount] = useState(0);
+
+  // Flush queued check-ins when online
+  const flushQueue = useCallback(async () => {
+    if (retryingRef.current) return;
+    const queue = getQueue();
+    if (queue.length === 0) return;
+
+    retryingRef.current = true;
+    for (const item of queue) {
+      try {
+        const res = await fetch("/api/qr-checkin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ personId: item.personId, eventId: item.eventId }),
+        });
+        if (res.ok) {
+          removeFromQueue(item.personId, item.eventId);
+        }
+      } catch {
+        // Still offline, stop trying
+        break;
+      }
+    }
+    retryingRef.current = false;
+    setQueueCount(getQueue().length);
+  }, []);
+
+  // Listen for online/offline events and flush on reconnect
+  useEffect(() => {
+    setQueueCount(getQueue().length);
+
+    const handleOnline = () => {
+      flushQueue();
+    };
+
+    window.addEventListener("online", handleOnline);
+
+    // Also try flushing on mount if online
+    if (navigator.onLine) {
+      flushQueue();
+    }
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+    };
+  }, [flushQueue]);
 
   const processQRCode = useCallback(
     async (data: string) => {
@@ -76,8 +160,11 @@ export default function QRScanner({ eventId }: { eventId: string }) {
           setMessage(result.error || "Check-in failed");
         }
       } catch {
-        setStatus("error");
-        setMessage("Network error");
+        // Network failure — queue for retry
+        addToQueue({ personId, eventId, timestamp: Date.now() });
+        setQueueCount(getQueue().length);
+        setStatus("success");
+        setMessage("Saved offline — will sync when connected");
       }
 
       // Reset after showing result
@@ -176,6 +263,13 @@ export default function QRScanner({ eventId }: { eventId: string }) {
 
   return (
     <div className="relative w-full max-w-sm mx-auto">
+      {/* Offline queue indicator */}
+      {queueCount > 0 && (
+        <div className="mb-3 p-2 rounded-lg bg-amber-50 border border-amber-200 text-center text-sm text-amber-700">
+          {queueCount} check-in{queueCount !== 1 ? "s" : ""} queued — will sync when online
+        </div>
+      )}
+
       {/* Camera viewfinder */}
       <div className="relative rounded-2xl overflow-hidden bg-black aspect-square">
         <video
