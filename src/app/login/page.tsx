@@ -44,11 +44,11 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#10454f] flex flex-col items-center justify-center px-6">
+    <div className="min-h-[100dvh] bg-[#10454f] flex flex-col items-center justify-center px-6 pb-8">
       {/* Logo / Church Name */}
-      <div className="text-center mb-12">
-        <div className="w-20 h-20 bg-white/10 rounded-full flex items-center justify-center mx-auto mb-4">
-          <svg className="w-10 h-10 text-[#3a9ca1]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+      <div className="text-center mb-8">
+        <div className="w-16 h-16 bg-white/10 rounded-full flex items-center justify-center mx-auto mb-3">
+          <svg className="w-8 h-8 text-[#3a9ca1]" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 3v1m0 16v1m-7-9H4m16 0h1M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707m12.728 0l-.707-.707" />
           </svg>
         </div>
@@ -74,7 +74,7 @@ export default function LoginPage() {
       )}
 
       {/* Number Pad */}
-      <div className="grid grid-cols-3 gap-4 max-w-[280px] w-full">
+      <div className="grid grid-cols-3 gap-3 max-w-[260px] w-full">
         {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((key) => {
           if (key === '') return <div key="empty" />
           if (key === 'del') {
@@ -82,7 +82,7 @@ export default function LoginPage() {
               <button
                 key="del"
                 onClick={handleDelete}
-                className="w-20 h-20 rounded-full flex items-center justify-center text-white/60 active:bg-white/10 transition-colors mx-auto"
+                className="w-[72px] h-[72px] rounded-full flex items-center justify-center text-white/60 active:bg-white/10 transition-colors mx-auto"
               >
                 <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2M3 12l6.414-6.414a2 2 0 011.414-.586H19a2 2 0 012 2v10a2 2 0 01-2 2h-8.172a2 2 0 01-1.414-.586L3 12z" />
@@ -95,7 +95,7 @@ export default function LoginPage() {
               key={key}
               onClick={() => handleKeyPress(key)}
               disabled={loading}
-              className="w-20 h-20 rounded-full bg-white/10 text-white text-2xl font-light flex items-center justify-center active:bg-white/20 transition-colors mx-auto disabled:opacity-50"
+              className="w-[72px] h-[72px] rounded-full bg-white/10 text-white text-2xl font-light flex items-center justify-center active:bg-white/20 transition-colors mx-auto disabled:opacity-50"
             >
               {key}
             </button>
@@ -107,7 +107,7 @@ export default function LoginPage() {
       <button
         onClick={handleSubmit}
         disabled={pin.length < 4 || loading}
-        className="mt-8 w-full max-w-[280px] py-4 bg-[#3a9ca1] text-white rounded-2xl font-semibold text-lg disabled:opacity-30 transition-all active:scale-95"
+        className="mt-6 w-full max-w-[260px] py-4 bg-[#3a9ca1] text-white rounded-2xl font-semibold text-lg disabled:opacity-30 transition-all active:scale-95"
       >
         {loading ? 'Checking...' : 'Enter'}
       </button>
