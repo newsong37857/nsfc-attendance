@@ -83,7 +83,6 @@ export default function NewVisitorSheet({ open, onClose, onSave }: Props) {
             {[
               { value: 'first_time', label: 'First Time' },
               { value: 'returning', label: 'Returning' },
-              { value: 'family', label: 'Family' },
             ].map((type) => (
               <button
                 key={type.value}
