@@ -14,6 +14,8 @@ type Mode = 'roster' | 'qr'
 type Cue = { name: string; note: WelcomeNote }
 
 const CUE_MS = 6000
+const UNDO_MS = 8000
+const TOAST_MS = 5000
 
 function noteLabel(note: WelcomeNote) {
   return note.kind === 'first' ? 'First time' : note.weeks >= 52 ? 'Back after a year+' : `Back after ${note.weeks} weeks`
@@ -36,6 +38,9 @@ export default function AttendancePage() {
   // First-timers and people back after time away, for the volunteer to greet.
   const [notes, setNotes] = useState<Record<string, WelcomeNote>>({})
   const [cue, setCue] = useState<Cue | null>(null)
+  // After un-checking someone, a big Undo button for a few seconds (shaky taps happen).
+  const [undo, setUndo] = useState<{ personId: string; name: string; eventId: string } | null>(null)
+  const [confirmLock, setConfirmLock] = useState(false)
 
   // Load events and select today's
   useEffect(() => {
@@ -126,6 +131,12 @@ export default function AttendancePage() {
         delete next[personId]
         return next
       })
+      const person = people.find((p) => p.id === personId)
+      const offer = { personId, name: person ? `${person.first_name} ${person.last_name}` : 'them', eventId: currentEvent.id }
+      setToast(null)
+      setCue(null)
+      setUndo(offer)
+      setTimeout(() => setUndo((u) => (u === offer ? null : u)), UNDO_MS)
     } else {
       // Already checked in elsewhere (e.g. via QR) counts as success.
       let note: WelcomeNote | null = null
@@ -187,14 +198,32 @@ export default function AttendancePage() {
     showToast(`${visitor.first_name} ${visitor.last_name} added${result.checkedIn ? ' & checked in' : ''}!`)
   }
 
+  const undoUncheck = async () => {
+    if (!undo) return
+    const { personId, eventId } = undo
+    setUndo(null)
+    try {
+      const res = await apiSend<{ note?: WelcomeNote | null }>('/api/attendance', 'POST', { eventId, personId })
+      if (currentEvent?.id === eventId) {
+        setCheckedIn((prev) => new Set(prev).add(personId))
+        if (res.note) setNotes((prev) => ({ ...prev, [personId]: res.note as WelcomeNote }))
+      }
+    } catch (err) {
+      console.error('Failed to redo check-in:', err)
+      showToast("Couldn't check them back in. Tap their name to check in.")
+    }
+  }
+
   const showToast = (message: string) => {
     setCue(null)
+    setUndo(null)
     setToast(message)
-    setTimeout(() => setToast(null), 3000)
+    setTimeout(() => setToast((t) => (t === message ? null : t)), TOAST_MS)
   }
 
   const showCue = (next: Cue) => {
     setToast(null)
+    setUndo(null)
     setCue(next)
     setTimeout(() => setCue((c) => (c === next ? null : c)), CUE_MS)
   }
@@ -272,9 +301,12 @@ export default function AttendancePage() {
             <h1 className="text-xl font-bold">Attendance</h1>
             <button
               onClick={() => setShowEventPicker(!showEventPicker)}
-              className="flex items-center gap-1 text-[#3a9ca1] text-sm hover:text-white transition-colors"
+              className="mt-2 flex items-center gap-3 rounded-xl border-2 border-white/40 bg-white/10 px-4 py-2 text-left hover:bg-white/20 transition-colors"
+              aria-label="Change which service you are checking people in to"
             >
-              <span>
+              <span className="block">
+                <span className="block text-sm text-white/80">Checking in to</span>
+                <span className="block text-lg font-semibold text-white">
                 {currentEvent?.name || 'Service'} &middot;{' '}
                 {currentEvent
                   ? new Date(currentEvent.event_date + 'T12:00:00').toLocaleDateString('en-US', {
@@ -287,8 +319,9 @@ export default function AttendancePage() {
                       month: 'short',
                       day: 'numeric',
                     })}
+                </span>
               </span>
-              <svg className={`w-4 h-4 transition-transform ${showEventPicker ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <svg className={`w-6 h-6 shrink-0 transition-transform ${showEventPicker ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
               </svg>
             </button>
@@ -339,10 +372,9 @@ export default function AttendancePage() {
           <div className="flex items-center gap-2">
             <button
               onClick={() => setMode(mode === 'roster' ? 'qr' : 'roster')}
-              className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
+              className={`h-12 px-4 rounded-full flex items-center gap-2 text-base font-medium transition-colors ${
                 mode === 'qr' ? 'bg-[#3a9ca1] text-white' : 'bg-white/10'
               }`}
-              title={mode === 'qr' ? 'Switch to roster' : 'Switch to QR scan'}
             >
               {mode === 'qr' ? (
                 <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -353,18 +385,16 @@ export default function AttendancePage() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
                 </svg>
               )}
+              <span>{mode === 'qr' ? 'Name list' : 'Scan QR'}</span>
             </button>
             <button
-              onClick={async () => {
-                await fetch('/api/auth', { method: 'DELETE' })
-                window.location.href = '/login'
-              }}
-              className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center"
-              title="Lock"
+              onClick={() => setConfirmLock(true)}
+              className="ml-6 h-12 px-4 rounded-full bg-white/10 flex items-center gap-2 text-base font-medium"
             >
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
               </svg>
+              <span>Lock</span>
             </button>
           </div>
         </div>
@@ -384,6 +414,16 @@ export default function AttendancePage() {
             <p className="text-xs text-[#3a9ca1]">Visitors</p>
           </div>
         </div>
+        {currentEvent && today && currentEvent.event_date !== today && (
+          <div className="mt-3 mb-3 rounded-2xl bg-amber-100 border-2 border-amber-400 px-4 py-3 text-amber-900" role="alert">
+            <p className="text-base font-semibold">This isn&apos;t today&apos;s service.</p>
+            <p className="text-sm">
+              You&apos;re checking people in to{' '}
+              {new Date(currentEvent.event_date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}.
+              Tap &ldquo;Checking in to&rdquo; above to change it.
+            </p>
+          </div>
+        )}
       </header>
 
       {/* QR Scanner Mode */}
@@ -391,7 +431,7 @@ export default function AttendancePage() {
         <div className="px-4 mt-4 pb-24">
           <QRScanner eventId={currentEvent.id} />
           <p className="text-center text-xs text-gray-400 mt-4">
-            Tap the list icon above to switch back to roster mode
+            Tap &ldquo;Name list&rdquo; above to go back to the list of names
           </p>
         </div>
       )}
@@ -592,6 +632,48 @@ export default function AttendancePage() {
                   : `First time back in ${cue.note.weeks} weeks. A warm hello goes a long way.`}
             </p>
           </button>
+        </div>
+      )}
+
+      {/* Undo after un-checking someone */}
+      {undo && (
+        <div className="fixed bottom-24 left-4 right-4 z-50" role="status">
+          <div className="bg-[#10454f] text-white pl-6 pr-3 py-3 rounded-2xl shadow-xl toast-in flex items-center gap-4">
+            <p className="flex-1 text-lg font-medium">{undo.name} is no longer checked in.</p>
+            <button
+              onClick={undoUncheck}
+              className="h-14 px-7 rounded-xl bg-white text-[#10454f] text-lg font-bold active:scale-95 transition-transform"
+            >
+              Undo
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Lock: ask first, because opening it again needs the PIN */}
+      {confirmLock && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-6" role="dialog" aria-modal="true" aria-labelledby="lock-title">
+          <div className="w-full max-w-sm rounded-3xl bg-white p-6 shadow-2xl">
+            <h2 id="lock-title" className="text-xl font-bold text-[#10454f]">Lock check-in?</h2>
+            <p className="mt-2 text-base text-gray-700">You&apos;ll need the PIN to open it again.</p>
+            <div className="mt-6 flex gap-3">
+              <button
+                onClick={() => setConfirmLock(false)}
+                className="flex-1 h-14 rounded-2xl border-2 border-[#10454f] text-lg font-semibold text-[#10454f]"
+              >
+                Keep it open
+              </button>
+              <button
+                onClick={async () => {
+                  await fetch('/api/auth', { method: 'DELETE' })
+                  window.location.href = '/login'
+                }}
+                className="flex-1 h-14 rounded-2xl bg-[#10454f] text-lg font-semibold text-white"
+              >
+                Lock
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
