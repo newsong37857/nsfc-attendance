@@ -12,7 +12,9 @@ function clean(value: unknown, max = 200): string | null {
 
 /**
  * POST /api/visitors
- * { first_name, last_name, phone?, email?, sms_consent?, visitor_type, referral_source?, eventId? }
+ * { first_name, last_name, phone?, email?, sms_consent?, family_guest?, visitor_type, referral_source?, eventId? }
+ * family_guest: a relative visiting with someone who comes here. Marked "no follow-up needed", so they stay a
+ * visitor but stay off the CRM's follow-up list and thank-you texts (people.follow_up_not_needed_*).
  * Adds the visitor to the directory and, if eventId is given, checks them in.
  * Returns { person } with only the fields the check-in screen shows.
  */
@@ -35,6 +37,7 @@ export async function POST(req: NextRequest) {
   const notes = [
     visitorType !== 'first_time' ? `Type: ${visitorType}` : 'First time visitor',
     referral ? `Referred by: ${referral}` : '',
+    body.family_guest === true ? 'Family guest, no follow-up (marked at check-in)' : '',
   ]
     .filter(Boolean)
     .join('. ')
@@ -54,6 +57,13 @@ export async function POST(req: NextRequest) {
       membership_status: 'visitor',
       visitor_source: 'kiosk',
       notes: notes || null,
+      ...(body.family_guest === true
+        ? {
+            follow_up_not_needed_at: new Date().toISOString(),
+            follow_up_not_needed_by: 'Check-in kiosk',
+            follow_up_not_needed_reason: 'family_guest',
+          }
+        : {}),
       ...(smsConsent
         ? { sms_opt_in: true, sms_opt_in_at: new Date().toISOString(), sms_opt_in_source: 'staff' }
         : {}),

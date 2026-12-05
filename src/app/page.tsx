@@ -153,6 +153,7 @@ export default function AttendancePage() {
       phone?: string
       email?: string
       sms_consent?: boolean
+      family_guest?: boolean
       visitor_type: string
       referral_source?: string
     },

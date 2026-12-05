@@ -11,6 +11,7 @@ type Props = {
     phone?: string
     email?: string
     sms_consent?: boolean
+    family_guest?: boolean
     visitor_type: string
     referral_source?: string
   }, checkIn: boolean) => Promise<void>
@@ -22,6 +23,7 @@ export default function NewVisitorSheet({ open, onClose, onSave }: Props) {
   const [phone, setPhone] = useState('')
   const [email, setEmail] = useState('')
   const [smsConsent, setSmsConsent] = useState(false)
+  const [familyGuest, setFamilyGuest] = useState(false)
   const [visitorType, setVisitorType] = useState('first_time')
   const [referralSource, setReferralSource] = useState('')
   const [saving, setSaving] = useState(false)
@@ -32,6 +34,7 @@ export default function NewVisitorSheet({ open, onClose, onSave }: Props) {
     setPhone('')
     setEmail('')
     setSmsConsent(false)
+    setFamilyGuest(false)
     setVisitorType('first_time')
     setReferralSource('')
   }
@@ -46,6 +49,7 @@ export default function NewVisitorSheet({ open, onClose, onSave }: Props) {
         phone: phone.trim() || undefined,
         email: email.trim() || undefined,
         sms_consent: smsConsent && !!phone.trim(),
+        family_guest: familyGuest,
         visitor_type: visitorType,
         referral_source: referralSource || undefined,
       }, checkIn)
@@ -94,6 +98,22 @@ export default function NewVisitorSheet({ open, onClose, onSave }: Props) {
               </button>
             ))}
           </div>
+
+          {/* Family guest: no follow-up from the church */}
+          <label className="flex items-start gap-3 mb-5 px-4 py-3 bg-gray-50 rounded-xl text-sm text-gray-600">
+            <input
+              type="checkbox"
+              checked={familyGuest}
+              onChange={(e) => setFamilyGuest(e.target.checked)}
+              className="h-5 w-5 mt-0.5 accent-[#1f6d73]"
+            />
+            <span>
+              <span className="font-medium text-[#10454f]">Visiting with family, no follow-up</span>
+              <span className="block text-xs text-gray-500">
+                For relatives visiting with someone who comes here. They won&apos;t get a follow-up or a thank-you text.
+              </span>
+            </span>
+          </label>
 
           {/* Name Fields */}
           <div className="grid grid-cols-2 gap-3 mb-3">
