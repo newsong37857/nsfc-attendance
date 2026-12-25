@@ -15,6 +15,9 @@ type Mode = 'roster' | 'qr'
 type Cue = { name: string; note: WelcomeNote }
 type Toast = { message: string; error?: boolean; undo?: Person }
 
+// QR codes aren't in use right now (Mike, 2026-12-25). Set to true to bring the Scan button back.
+const SHOW_SCAN = false
+
 const CUE_MS = 6000
 const TOAST_MS = 5000
 
@@ -501,21 +504,23 @@ export default function AttendancePage() {
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <button
-              onClick={switchMode}
-              className={headerButton}
-            >
-              {mode === 'qr' ? (
-                <svg className="w-6 h-6" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h16M4 18h16" />
-                </svg>
-              ) : (
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
-                </svg>
-              )}
-              {mode === 'qr' ? 'List' : 'Scan'}
-            </button>
+            {SHOW_SCAN && (
+              <button
+                onClick={switchMode}
+                className={headerButton}
+              >
+                {mode === 'qr' ? (
+                  <svg className="w-6 h-6" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h16M4 18h16" />
+                  </svg>
+                ) : (
+                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
+                  </svg>
+                )}
+                {mode === 'qr' ? 'List' : 'Scan'}
+              </button>
+            )}
             <button
               onClick={async () => {
                 await fetch('/api/auth', { method: 'DELETE' })
