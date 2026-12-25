@@ -183,6 +183,11 @@ export default function QRScanner({ eventId }: { eventId: string }) {
     let animFrame: number;
 
     async function startCamera() {
+      // Without this the camera would open but never read a code.
+      if (!("BarcodeDetector" in window)) {
+        setCameraError("This device's browser can't read QR codes. Tap List above and find the person by name.");
+        return;
+      }
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: "environment", width: { ideal: 640 }, height: { ideal: 480 } },
@@ -219,7 +224,7 @@ export default function QRScanner({ eventId }: { eventId: string }) {
       canvas.height = video.videoHeight;
       ctx.drawImage(video, 0, 0);
 
-      // Use BarcodeDetector if available (Chrome/Edge/Safari)
+      // BarcodeDetector is missing on iPhone and iPad; startCamera explains that
       if ("BarcodeDetector" in window) {
         const detector = new (window as unknown as { BarcodeDetector: new (opts: { formats: string[] }) => { detect: (source: HTMLCanvasElement) => Promise<Array<{ rawValue: string }>> } }).BarcodeDetector({
           formats: ["qr_code"],
@@ -256,7 +261,7 @@ export default function QRScanner({ eventId }: { eventId: string }) {
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
           </svg>
         </div>
-        <p className="text-[#10454f] font-medium">{cameraError}</p>
+        <p className="text-xl text-[#10454f] font-medium">{cameraError}</p>
       </div>
     );
   }
@@ -265,7 +270,7 @@ export default function QRScanner({ eventId }: { eventId: string }) {
     <div className="relative w-full max-w-sm mx-auto">
       {/* Offline queue indicator */}
       {queueCount > 0 && (
-        <div className="mb-3 p-2 rounded-lg bg-amber-50 border border-amber-200 text-center text-sm text-amber-700">
+        <div className="mb-3 p-2 rounded-lg bg-amber-50 border border-amber-200 text-center text-lg text-[#5c3a06]">
           {queueCount} check-in{queueCount !== 1 ? "s" : ""} queued — will sync when online
         </div>
       )}
@@ -311,8 +316,8 @@ export default function QRScanner({ eventId }: { eventId: string }) {
         <div
           className={`mt-4 p-4 rounded-2xl text-center font-medium ${
             status === "success"
-              ? "bg-[#3a9ca1]/10 text-[#1f6d73]"
-              : "bg-red-50 text-red-600"
+              ? "bg-[#dcefee] text-[#10454f]"
+              : "bg-[#9b1c1c] text-white"
           }`}
         >
           {status === "success" && (
@@ -320,15 +325,15 @@ export default function QRScanner({ eventId }: { eventId: string }) {
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
-              <span className="text-lg">{personName}</span>
+              <span className="text-2xl font-bold">{personName}</span>
             </div>
           )}
-          <p className="text-sm">{message}</p>
+          <p className="text-xl">{message}</p>
         </div>
       )}
 
       {status === "scanning" && !message && (
-        <p className="mt-3 text-center text-sm text-gray-500">
+        <p className="mt-4 text-center text-xl text-[#10454f]">
           Point camera at a member QR code
         </p>
       )}

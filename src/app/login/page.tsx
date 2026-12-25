@@ -26,7 +26,8 @@ export default function LoginPage() {
       router.push(/^\/(?!\/)/.test(next) ? next : '/')
       router.refresh()
     } else {
-      setError('Invalid PIN')
+      const body = await res.json().catch(() => ({}))
+      setError(res.status === 401 ? "That PIN didn't work. Try again." : body.error || "Couldn't check the PIN. Try again.")
       setPin('')
       setLoading(false)
     }
@@ -55,16 +56,16 @@ export default function LoginPage() {
           </svg>
         </div>
         <h1 className="text-2xl font-bold text-white">New Song Fellowship</h1>
-        <p className="text-[#3a9ca1] mt-1">Attendance Check-In</p>
+        <p className="text-xl text-[#c5e6e4] mt-1">Check-in: enter your PIN</p>
       </div>
 
       {/* PIN Dots */}
       <div className="flex gap-4 mb-8">
-        {[0, 1, 2, 3].map((i) => (
+        {Array.from({ length: Math.max(4, pin.length) }, (_, i) => i).map((i) => (
           <div
             key={i}
             className={`w-4 h-4 rounded-full transition-all duration-200 ${
-              i < pin.length ? 'bg-[#3a9ca1] scale-110' : 'bg-white/20'
+              i < pin.length ? 'bg-white scale-110' : 'bg-transparent ring-2 ring-white/70'
             }`}
           />
         ))}
@@ -72,7 +73,7 @@ export default function LoginPage() {
 
       {/* Error */}
       {error && (
-        <p className="text-red-300 text-sm mb-4 animate-pulse">{error}</p>
+        <p role="alert" className="rounded-xl bg-white px-4 py-2 text-lg font-semibold text-[#9b1c1c] mb-5 text-center">{error}</p>
       )}
 
       {/* Number Pad */}
@@ -84,7 +85,8 @@ export default function LoginPage() {
               <button
                 key="del"
                 onClick={handleDelete}
-                className="w-[72px] h-[72px] rounded-full flex items-center justify-center text-white/60 active:bg-white/10 transition-colors mx-auto"
+                className="w-[72px] h-[72px] rounded-full flex items-center justify-center checkin-focus text-white active:bg-white/10 transition-colors mx-auto"
+                aria-label="Delete last digit"
               >
                 <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2M3 12l6.414-6.414a2 2 0 011.414-.586H19a2 2 0 012 2v10a2 2 0 01-2 2h-8.172a2 2 0 01-1.414-.586L3 12z" />
@@ -97,7 +99,7 @@ export default function LoginPage() {
               key={key}
               onClick={() => handleKeyPress(key)}
               disabled={loading}
-              className="w-[72px] h-[72px] rounded-full bg-white/10 text-white text-2xl font-light flex items-center justify-center active:bg-white/20 transition-colors mx-auto disabled:opacity-50"
+              className="w-[72px] h-[72px] rounded-full checkin-focus bg-white/15 text-white text-3xl font-semibold flex items-center justify-center active:bg-white/20 transition-colors mx-auto disabled:opacity-50"
             >
               {key}
             </button>
@@ -109,9 +111,9 @@ export default function LoginPage() {
       <button
         onClick={handleSubmit}
         disabled={pin.length < 4 || loading}
-        className="mt-6 w-full max-w-[260px] py-4 bg-[#3a9ca1] text-white rounded-2xl font-semibold text-lg disabled:opacity-30 transition-all active:scale-95"
+        className="mt-6 w-full max-w-[260px] py-4 checkin-focus bg-white text-[#10454f] rounded-2xl font-bold text-xl disabled:bg-white/25 disabled:text-white/80"
       >
-        {loading ? 'Checking...' : 'Enter'}
+        {loading ? 'Checking…' : 'Enter'}
       </button>
     </div>
   )

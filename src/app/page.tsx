@@ -1,10 +1,11 @@
 'use client'
 
-import { useEffect, useState, useMemo, useCallback } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { apiGet, apiSend } from '@/lib/api'
 import type { Person, Event } from '@/lib/supabase'
 import NewVisitorSheet from '@/components/NewVisitorSheet'
+import ConfirmUndoDialog from '@/components/ConfirmUndoDialog'
 import type { WelcomeNote } from '@/lib/welcome'
 
 const QRScanner = dynamic(() => import('@/components/QRScanner'), { ssr: false })
@@ -12,8 +13,29 @@ const QRScanner = dynamic(() => import('@/components/QRScanner'), { ssr: false }
 type Filter = 'all' | 'not_checked' | 'checked' | 'visitors'
 type Mode = 'roster' | 'qr'
 type Cue = { name: string; note: WelcomeNote }
+type Toast = { message: string; error?: boolean; undo?: Person }
 
 const CUE_MS = 6000
+const TOAST_MS = 5000
+
+const FILTERS: { key: Filter; label: string }[] = [
+  { key: 'all', label: 'All' },
+  { key: 'not_checked', label: 'Not here' },
+  { key: 'checked', label: 'Here' },
+  { key: 'visitors', label: 'Visitors' },
+]
+
+function shortDate(isoDate: string) {
+  return new Date(isoDate + 'T12:00:00').toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  })
+}
+
+function byName(a: Person, b: Person) {
+  return a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name)
+}
 
 function noteLabel(note: WelcomeNote) {
   return note.kind === 'first' ? 'First time' : note.weeks >= 52 ? 'Back after a year+' : `Back after ${note.weeks} weeks`
@@ -26,7 +48,7 @@ export default function AttendancePage() {
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [showVisitorSheet, setShowVisitorSheet] = useState(false)
-  const [toast, setToast] = useState<string | null>(null)
+  const [toast, setToast] = useState<Toast | null>(null)
   const [loading, setLoading] = useState(true)
   const [showEventPicker, setShowEventPicker] = useState(false)
   const [allEvents, setAllEvents] = useState<Event[]>([])
@@ -36,21 +58,66 @@ export default function AttendancePage() {
   // First-timers and people back after time away, for the volunteer to greet.
   const [notes, setNotes] = useState<Record<string, WelcomeNote>>({})
   const [cue, setCue] = useState<Cue | null>(null)
+  const [loadError, setLoadError] = useState(false)
+  // Check-ins on their way to the server, so a second tap does nothing.
+  const [pending, setPending] = useState<Set<string>>(new Set())
+  const pendingRef = useRef<Set<string>>(new Set())
+  const [confirmUndo, setConfirmUndo] = useState<Person | null>(null)
+  // Matches who aren't on the active list (someone back after a long time away).
+  const [others, setOthers] = useState<Person[]>([])
+  // The search the "Add as a visitor" button was pressed on; pre-fills the form.
+  const [visitorName, setVisitorName] = useState('')
+  const messageTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // The service on screen now, so a slow answer for another one is ignored.
+  const eventIdRef = useRef<string | null>(null)
 
-  // Load events and select today's
-  useEffect(() => {
-    loadEvents()
+  const showToast = useCallback((message: string, extra: Omit<Toast, 'message'> = {}) => {
+    if (messageTimer.current) clearTimeout(messageTimer.current)
+    setCue(null)
+    setToast({ message, ...extra })
+    messageTimer.current = setTimeout(() => setToast(null), TOAST_MS)
   }, [])
 
-  // Load people when event is ready
-  useEffect(() => {
-    if (currentEvent) {
-      loadPeople()
-      loadAttendance()
-    }
-  }, [currentEvent])
+  const showCue = (next: Cue) => {
+    if (messageTimer.current) clearTimeout(messageTimer.current)
+    setToast(null)
+    setCue(next)
+    messageTimer.current = setTimeout(() => setCue(null), CUE_MS)
+  }
 
-  const loadEvents = async () => {
+  const loadAttendance = useCallback(async (eventId: string) => {
+    const { personIds, notes } = await apiGet<{ personIds: string[]; notes?: Record<string, WelcomeNote> }>(
+      `/api/attendance?eventId=${eventId}`
+    )
+    if (eventIdRef.current !== eventId) return
+    setCheckedIn(new Set(personIds))
+    setNotes(notes ?? {})
+  }, [])
+
+  const openEvent = useCallback(
+    async (event: Event) => {
+      eventIdRef.current = event.id
+      setCurrentEvent(event)
+      setLoading(true)
+      setLoadError(false)
+      try {
+        const [{ people }] = await Promise.all([
+          apiGet<{ people: Person[] }>('/api/people'),
+          loadAttendance(event.id),
+        ])
+        if (eventIdRef.current !== event.id) return
+        setPeople(people)
+      } catch (err) {
+        console.error('Failed to load the list:', err)
+        if (eventIdRef.current !== event.id) return
+        setLoadError(true)
+      }
+      setLoading(false)
+    },
+    [loadAttendance]
+  )
+
+  const loadEvents = useCallback(async () => {
     try {
       const { events, currentEventId, today, warning } = await apiGet<{
         events: Event[]
@@ -60,89 +127,103 @@ export default function AttendancePage() {
       }>('/api/events')
       setAllEvents(events)
       setToday(today)
-      const current = events.find((e) => e.id === currentEventId) ?? null
-      if (current) {
-        setCurrentEvent(current)
-      } else {
-        setLoading(false)
-      }
-      if (warning) {
-        setToast(warning)
-        setTimeout(() => setToast(null), 4000)
-      }
+      if (warning) showToast(warning, { error: true })
+      const current = events.find((e) => e.id === currentEventId)
+      if (current) await openEvent(current)
+      else setLoading(false)
     } catch (err) {
       console.error('Failed to load events:', err)
+      setLoadError(true)
       setLoading(false)
     }
+  }, [openEvent, showToast])
+
+  // Load events and open today's
+  useEffect(() => {
+    loadEvents()
+  }, [loadEvents])
+
+  const retryLoad = () => {
+    setLoading(true)
+    setLoadError(false)
+    if (currentEvent) openEvent(currentEvent)
+    else loadEvents()
   }
 
   const switchEvent = (event: Event) => {
-    setCurrentEvent(event)
     setShowEventPicker(false)
+    if (event.id === currentEvent?.id) return
+    setToast(null) // its Undo belongs to the other service
+    setCue(null)
+    openEvent(event)
   }
 
-  const loadPeople = async () => {
-    try {
-      const { people } = await apiGet<{ people: Person[] }>('/api/people')
-      setPeople(people)
-    } catch (err) {
-      console.error('Failed to load people:', err)
-    }
-    setLoading(false)
-  }
-
-  const loadAttendance = async () => {
-    if (!currentEvent) return
-    try {
-      const { personIds, notes } = await apiGet<{ personIds: string[]; notes?: Record<string, WelcomeNote> }>(
-        `/api/attendance?eventId=${currentEvent.id}`
+  const switchMode = () => {
+    // People scanned in are missing from the list until it's read again.
+    if (mode === 'qr' && currentEvent) {
+      loadAttendance(currentEvent.id).catch(() =>
+        showToast("Couldn't refresh the list. Check the internet connection.", { error: true })
       )
-      setCheckedIn(new Set(personIds))
-      setNotes(notes ?? {})
+    }
+    setMode(mode === 'roster' ? 'qr' : 'roster')
+  }
+
+  const setPersonPending = (personId: string, on: boolean) => {
+    if (on) pendingRef.current.add(personId)
+    else pendingRef.current.delete(personId)
+    setPending(new Set(pendingRef.current))
+  }
+
+  const checkIn = async (person: Person) => {
+    if (!currentEvent || pendingRef.current.has(person.id)) return
+    const eventId = currentEvent.id
+    setPersonPending(person.id, true)
+    try {
+      // Already checked in elsewhere (e.g. via QR) counts as success.
+      const { note } = await apiSend<{ note?: WelcomeNote | null }>('/api/attendance', 'POST', {
+        eventId,
+        personId: person.id,
+      })
+      if (eventIdRef.current !== eventId) return
+      setPeople((prev) => (prev.some((p) => p.id === person.id) ? prev : [...prev, person].sort(byName)))
+      setCheckedIn((prev) => new Set(prev).add(person.id))
+      if (note) {
+        setNotes((prev) => ({ ...prev, [person.id]: note }))
+        showCue({ name: person.first_name, note })
+      } else {
+        showToast(`${person.first_name} ${person.last_name} is checked in`, { undo: person })
+      }
     } catch (err) {
-      console.error('Failed to load attendance:', err)
+      console.error('Failed to check in:', err)
+      showToast(`${person.first_name} is NOT checked in. Please try again.`, { error: true })
+    } finally {
+      setPersonPending(person.id, false)
     }
   }
 
-  const toggleCheckIn = async (personId: string) => {
-    if (!currentEvent) return
-    const ids = { eventId: currentEvent.id, personId }
-
-    if (checkedIn.has(personId)) {
-      try {
-        await apiSend('/api/attendance', 'DELETE', ids)
-      } catch (err) {
-        console.error('Failed to undo check-in:', err)
-        showToast("Couldn't undo check-in. Please try again.")
-        return
-      }
+  const undoCheckIn = async (person: Person) => {
+    if (!currentEvent || pendingRef.current.has(person.id)) return
+    const eventId = currentEvent.id
+    setPersonPending(person.id, true)
+    try {
+      await apiSend('/api/attendance', 'DELETE', { eventId, personId: person.id })
+      if (eventIdRef.current !== eventId) return
       setCheckedIn((prev) => {
         const next = new Set(prev)
-        next.delete(personId)
+        next.delete(person.id)
         return next
       })
       setNotes((prev) => {
         const next = { ...prev }
-        delete next[personId]
+        delete next[person.id]
         return next
       })
-    } else {
-      // Already checked in elsewhere (e.g. via QR) counts as success.
-      let note: WelcomeNote | null = null
-      try {
-        const res = await apiSend<{ note?: WelcomeNote | null }>('/api/attendance', 'POST', ids)
-        note = res.note ?? null
-      } catch (err) {
-        console.error('Failed to check in:', err)
-        showToast("Couldn't check in. Please try again.")
-        return
-      }
-      setCheckedIn((prev) => new Set(prev).add(personId))
-      if (note) {
-        const person = people.find((p) => p.id === personId)
-        setNotes((prev) => ({ ...prev, [personId]: note }))
-        if (person) showCue({ name: person.first_name, note })
-      }
+      showToast(`${person.first_name} ${person.last_name} is no longer checked in`)
+    } catch (err) {
+      console.error('Failed to undo check-in:', err)
+      showToast(`Couldn't undo. ${person.first_name} is still checked in.`, { error: true })
+    } finally {
+      setPersonPending(person.id, false)
     }
   }
 
@@ -158,7 +239,7 @@ export default function AttendancePage() {
       referral_source?: string
     },
     checkIn: boolean
-  ) => {
+  ): Promise<boolean> => {
     let result: { person: Person; checkedIn: boolean }
     try {
       result = await apiSend('/api/visitors', 'POST', {
@@ -167,36 +248,29 @@ export default function AttendancePage() {
       })
     } catch (err) {
       console.error('Failed to add visitor:', err)
-      showToast("Couldn't add the visitor. Please try again.")
-      return
+      return false
     }
 
     const newPerson = result.person
-    setPeople((prev) => [...prev, newPerson].sort((a, b) =>
-      a.last_name.localeCompare(b.last_name) || a.first_name.localeCompare(b.first_name)
-    ))
+    setPeople((prev) => [...prev, newPerson].sort(byName))
+    setSearch('')
     if (result.checkedIn) {
       setCheckedIn((prev) => new Set(prev).add(newPerson.id))
       if (currentEvent?.event_date === today) {
         const note: WelcomeNote = { kind: 'first' }
         setNotes((prev) => ({ ...prev, [newPerson.id]: note }))
         showCue({ name: visitor.first_name, note })
-        return
+        return true
       }
     }
-    showToast(`${visitor.first_name} ${visitor.last_name} added${result.checkedIn ? ' & checked in' : ''}!`)
-  }
-
-  const showToast = (message: string) => {
-    setCue(null)
-    setToast(message)
-    setTimeout(() => setToast(null), 3000)
-  }
-
-  const showCue = (next: Cue) => {
-    setToast(null)
-    setCue(next)
-    setTimeout(() => setCue((c) => (c === next ? null : c)), CUE_MS)
+    // Asked to check them in, but only the first half worked.
+    if (checkIn && !result.checkedIn) {
+      showToast(`${visitor.first_name} was added but is NOT checked in. Tap their name to check in.`, { error: true })
+      setSearch(`${visitor.first_name} ${visitor.last_name}`)
+      return true
+    }
+    showToast(`${visitor.first_name} ${visitor.last_name} added${result.checkedIn ? ' and checked in' : ''}`)
+    return true
   }
 
   // Checked-in people to greet, first-timers first, then the longest away.
@@ -217,7 +291,7 @@ export default function AttendancePage() {
 
     // Search filter
     if (search) {
-      const q = search.toLowerCase()
+      const q = search.trim().toLowerCase()
       result = result.filter(
         (p) =>
           p.first_name.toLowerCase().includes(q) ||
@@ -242,54 +316,144 @@ export default function AttendancePage() {
     return result
   }, [people, search, filter, checkedIn])
 
-  const checkedInCount = checkedIn.size
-  const memberCount = people.filter((p) => p.membership_status !== 'visitor').length
-  const visitorCount = people.filter(
-    (p) => p.membership_status === 'visitor' && checkedIn.has(p.id)
-  ).length
+  // Nobody on the active list matches: look through everyone, so a returning
+  // person isn't added a second time as a new visitor.
+  const lookFurther = search.trim().length >= 2 && filteredPeople.length === 0
+  useEffect(() => {
+    if (!lookFurther) return
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      try {
+        const { people } = await apiGet<{ people: Person[] }>(`/api/people?q=${encodeURIComponent(search.trim())}`)
+        if (!cancelled) setOthers(people)
+      } catch (err) {
+        console.error('Search failed:', err)
+      }
+    }, 250)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+      setOthers([])
+    }
+  }, [lookFurther, search])
 
-  const getInitials = useCallback((p: Person) => {
-    return `${p.first_name[0]}${p.last_name[0]}`.toUpperCase()
-  }, [])
+  const visitorCount = people.filter((p) => p.membership_status === 'visitor' && checkedIn.has(p.id)).length
+  const notToday = !!currentEvent && currentEvent.event_date !== today
+
+  const addVisitor = (name = '') => {
+    if (name) setVisitorName(name)
+    setToast(null)
+    setShowVisitorSheet(true)
+  }
 
   if (loading) {
     return (
       <div className="min-h-screen bg-[#fffff0] flex items-center justify-center">
         <div className="text-center">
           <div className="w-12 h-12 border-4 border-[#3a9ca1] border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-[#1f6d73] font-medium">Loading...</p>
+          <p className="text-xl text-[#1f6d73] font-medium">Loading the list…</p>
         </div>
       </div>
     )
   }
 
+  if (loadError || !currentEvent) {
+    return (
+      <main className="min-h-screen bg-[#fffff0] flex flex-col items-center justify-center gap-6 p-6 text-center">
+        <div>
+          <h1 className="text-3xl font-bold text-[#10454f]">
+            {loadError ? "The list didn't load" : 'No service on the calendar'}
+          </h1>
+          <p className="mt-2 text-xl text-[#1f6d73]">
+            {loadError
+              ? 'Check the internet connection, then try again.'
+              : 'A staff member can add one in the office dashboard.'}
+          </p>
+        </div>
+        <button onClick={retryLoad} className="checkin-focus min-h-16 rounded-2xl bg-[#1f6d73] px-10 text-xl font-semibold text-white">
+          Try again
+        </button>
+      </main>
+    )
+  }
+
+  const headerButton =
+    'checkin-focus min-h-14 min-w-16 rounded-2xl bg-white/15 px-3 flex flex-col items-center justify-center text-sm font-semibold'
+
+  const personRow = (person: Person) => {
+    const isChecked = checkedIn.has(person.id)
+    const isPending = pending.has(person.id)
+    const note = isChecked ? notes[person.id] : undefined
+    const tag = note
+      ? noteLabel(note)
+      : person.membership_status === 'visitor'
+        ? 'Visitor'
+        : person.membership_status === 'inactive'
+          ? 'Not here in a while'
+          : null
+    return (
+      <li key={person.id}>
+        <button
+          onClick={() => (isChecked ? setConfirmUndo(person) : checkIn(person))}
+          aria-busy={isPending}
+          className={`checkin-focus w-full h-full min-h-[72px] flex items-center gap-3 px-4 py-3 rounded-2xl border-2 text-left ${
+            isChecked ? 'bg-[#dcefee] border-[#1f6d73]' : 'bg-white border-[#cfe3e1] active:bg-[#e8f2f1]'
+          }`}
+        >
+          <span className="flex-1 min-w-0">
+            <span className="block text-xl leading-tight text-[#10454f] break-words">
+              {person.first_name} <span className="font-bold">{person.last_name}</span>
+            </span>
+            {tag && (
+              <span
+                className={`mt-1 inline-block rounded-lg px-2 py-0.5 text-base font-medium ${
+                  note?.kind === 'back' ? 'bg-white text-[#1f6d73]' : 'bg-[#fbf3e4] text-[#7a4f0e]'
+                }`}
+              >
+                {tag}
+              </span>
+            )}
+          </span>
+          {isChecked ? (
+            <span className="flex shrink-0 items-center gap-1.5 text-lg font-bold text-[#10454f]">
+              <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
+              </svg>
+              {isPending ? 'Wait…' : 'Here'}
+            </span>
+          ) : (
+            <span className="shrink-0 rounded-xl bg-[#1f6d73] px-4 py-2.5 text-lg font-semibold text-white">
+              {isPending ? 'Wait…' : 'Check in'}
+            </span>
+          )}
+        </button>
+      </li>
+    )
+  }
+
   return (
-    <div className="min-h-screen bg-[#fffff0] flex flex-col">
+    <main className="min-h-screen bg-[#fffff0] flex flex-col">
       {/* Header */}
-      <header className="bg-[#10454f] text-white px-4 pt-12 pb-5 rounded-b-3xl">
-        <div className="flex items-center justify-between mb-4">
-          <div className="relative">
-            <h1 className="text-xl font-bold">Attendance</h1>
+      <header className="bg-[#10454f] text-white px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-4">
+        <div className="mx-auto max-w-5xl">
+        <div className="flex items-start justify-between gap-3">
+          <div className="relative min-w-0">
+            <h1 className="sr-only">Check-in</h1>
             <button
               onClick={() => setShowEventPicker(!showEventPicker)}
-              className="flex items-center gap-1 text-[#3a9ca1] text-sm hover:text-white transition-colors"
+              aria-expanded={showEventPicker}
+              aria-label={`${currentEvent.name}, ${shortDate(currentEvent.event_date)}. Change service`}
+              className="checkin-focus flex min-h-14 items-center gap-2 text-left rounded-xl"
             >
               <span>
-                {currentEvent?.name || 'Service'} &middot;{' '}
-                {currentEvent
-                  ? new Date(currentEvent.event_date + 'T12:00:00').toLocaleDateString('en-US', {
-                      weekday: 'short',
-                      month: 'short',
-                      day: 'numeric',
-                    })
-                  : new Date().toLocaleDateString('en-US', {
-                      weekday: 'short',
-                      month: 'short',
-                      day: 'numeric',
-                    })}
+                <span className="block text-xl font-bold leading-tight">{currentEvent.name}</span>
+                <span className="block text-lg text-[#c5e6e4]">
+                  {shortDate(currentEvent.event_date)}
+                  {!notToday && ' (today)'}
+                </span>
               </span>
-              <svg className={`w-4 h-4 transition-transform ${showEventPicker ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+              <svg className={`w-6 h-6 shrink-0 ${showEventPicker ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 9l-7 7-7-7" />
               </svg>
             </button>
 
@@ -297,8 +461,8 @@ export default function AttendancePage() {
             {showEventPicker && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setShowEventPicker(false)} />
-                <div className="absolute top-full left-0 mt-2 w-72 bg-white rounded-2xl shadow-xl z-50 overflow-hidden fade-in">
-                  <div className="max-h-64 overflow-y-auto">
+                <div className="absolute top-full left-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-xl z-50 overflow-hidden fade-in">
+                  <div className="max-h-[60vh] overflow-y-auto">
                     {allEvents.map((event) => {
                       const isSelected = currentEvent?.id === event.id
                       const eventDate = new Date(event.event_date + 'T12:00:00')
@@ -313,10 +477,10 @@ export default function AttendancePage() {
                         >
                           <div className={`w-2 h-2 rounded-full shrink-0 ${isSelected ? 'bg-[#3a9ca1]' : 'bg-transparent'}`} />
                           <div className="flex-1 min-w-0">
-                            <p className={`text-sm font-semibold truncate ${isSelected ? 'text-[#1f6d73]' : 'text-[#10454f]'}`}>
+                            <p className={`text-lg font-semibold leading-tight ${isSelected ? 'text-[#1f6d73]' : 'text-[#10454f]'}`}>
                               {event.name}
                             </p>
-                            <p className="text-xs text-gray-500">
+                            <p className="text-base text-gray-600">
                               {eventDate.toLocaleDateString('en-US', {
                                 weekday: 'short',
                                 month: 'short',
@@ -324,7 +488,7 @@ export default function AttendancePage() {
                                 year: eventDate.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined,
                               })}
                               {isToday && (
-                                <span className="ml-1 text-[#3a9ca1] font-medium">Today</span>
+                                <span className="ml-1 text-[#1f6d73] font-bold">Today</span>
                               )}
                             </p>
                           </div>
@@ -336,16 +500,13 @@ export default function AttendancePage() {
               </>
             )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2">
             <button
-              onClick={() => setMode(mode === 'roster' ? 'qr' : 'roster')}
-              className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors ${
-                mode === 'qr' ? 'bg-[#3a9ca1] text-white' : 'bg-white/10'
-              }`}
-              title={mode === 'qr' ? 'Switch to roster' : 'Switch to QR scan'}
+              onClick={switchMode}
+              className={headerButton}
             >
               {mode === 'qr' ? (
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <svg className="w-6 h-6" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 10h16M4 14h16M4 18h16" />
                 </svg>
               ) : (
@@ -353,99 +514,96 @@ export default function AttendancePage() {
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z" />
                 </svg>
               )}
+              {mode === 'qr' ? 'List' : 'Scan'}
             </button>
             <button
               onClick={async () => {
                 await fetch('/api/auth', { method: 'DELETE' })
                 window.location.href = '/login'
               }}
-              className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center"
-              title="Lock"
+              className={headerButton}
             >
               <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
               </svg>
+              Lock
             </button>
           </div>
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-3 gap-3">
-          <div className="bg-white/10 rounded-2xl p-3 text-center">
-            <p className="text-2xl font-bold">{checkedInCount}</p>
-            <p className="text-xs text-[#3a9ca1]">Checked In</p>
-          </div>
-          <div className="bg-white/10 rounded-2xl p-3 text-center">
-            <p className="text-2xl font-bold">{memberCount}</p>
-            <p className="text-xs text-[#3a9ca1]">Members</p>
-          </div>
-          <div className="bg-white/10 rounded-2xl p-3 text-center">
-            <p className="text-2xl font-bold">{visitorCount}</p>
-            <p className="text-xs text-[#3a9ca1]">Visitors</p>
-          </div>
+        <p className="mt-3 text-lg text-[#c5e6e4]">
+          <span className="text-3xl font-bold text-white tabular-nums">{checkedIn.size}</span> checked in
+          {visitorCount > 0 && `, ${visitorCount} ${visitorCount === 1 ? 'visitor' : 'visitors'}`}
+        </p>
         </div>
       </header>
+
+      {notToday && (
+        <p role="status" className="bg-[#fbe3b5] px-4 py-3 text-lg font-semibold text-[#5c3a06]">
+          <span className="mx-auto block max-w-5xl">
+            This list is for {shortDate(currentEvent.event_date)}, not today.
+          </span>
+        </p>
+      )}
 
       {/* QR Scanner Mode */}
       {mode === 'qr' && currentEvent && (
         <div className="px-4 mt-4 pb-24">
           <QRScanner eventId={currentEvent.id} />
-          <p className="text-center text-xs text-gray-400 mt-4">
-            Tap the list icon above to switch back to roster mode
-          </p>
         </div>
       )}
 
-      {/* Search (roster mode only) */}
-      {mode === 'roster' && <div className="sticky top-0 z-30 px-4 -mt-5 pb-1 bg-[#fffff0]">
-        <div className="bg-white rounded-2xl shadow-lg px-4 py-3 flex items-center gap-3">
-          <svg className="w-5 h-5 text-gray-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-          </svg>
-          <input
-            type="text"
-            placeholder="Search by name..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="flex-1 text-[#10454f] placeholder-gray-400 bg-transparent focus:outline-none"
-          />
-          {search && (
-            <button onClick={() => setSearch('')} className="text-gray-400">
-              <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+      {/* Search and filters stay in reach while the list scrolls */}
+      {mode === 'roster' && (
+        <div className="sticky top-0 z-30 bg-[#fffff0] border-b-2 border-[#cfe3e1] px-4 py-3">
+          <div className="mx-auto max-w-5xl">
+            <div className="flex items-center gap-3 rounded-2xl border-2 border-[#1f6d73] bg-white pl-4 focus-within:outline-4 focus-within:outline-[#3a9ca1]">
+              <svg className="w-7 h-7 text-[#1f6d73] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
               </svg>
-            </button>
-          )}
+              <input
+                type="text"
+                aria-label="Search by name"
+                placeholder="Search by name"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                value={search}
+                onFocus={(e) => e.target.select()}
+                onChange={(e) => setSearch(e.target.value)}
+                className="min-w-0 flex-1 min-h-14 text-xl text-[#10454f] placeholder-[#5b7a78] bg-transparent focus:outline-none"
+              />
+              {search && (
+                <button onClick={() => setSearch('')} className="checkin-focus min-h-14 rounded-xl px-4 text-lg font-semibold text-[#1f6d73]">
+                  Clear
+                </button>
+              )}
+            </div>
+            <div className="mt-3 grid grid-cols-4 gap-2">
+              {FILTERS.map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setFilter(tab.key)}
+                  aria-pressed={filter === tab.key}
+                  className={`checkin-focus min-h-12 rounded-xl border-2 text-base font-semibold ${
+                    filter === tab.key
+                      ? 'border-[#10454f] bg-[#10454f] text-white'
+                      : 'border-[#cfe3e1] bg-white text-[#10454f]'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-      </div>}
-
-      {/* Filter Tabs (roster mode only) */}
-      {mode === 'roster' && <div className="flex gap-2 px-4 mt-4 overflow-x-auto">
-        {([
-          { key: 'all', label: 'All' },
-          { key: 'not_checked', label: 'Not Checked In' },
-          { key: 'checked', label: 'Checked In' },
-          { key: 'visitors', label: 'Visitors' },
-        ] as const).map((tab) => (
-          <button
-            key={tab.key}
-            onClick={() => setFilter(tab.key)}
-            className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-all ${
-              filter === tab.key
-                ? 'bg-[#10454f] text-white'
-                : 'bg-white text-gray-600 shadow-sm'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>}
+      )}
 
       {/* Look out for: who to greet this service */}
-      {mode === 'roster' && lookOutFor.length > 0 && (
-        <section aria-label="Look out for" className="mx-4 mt-4 rounded-2xl bg-white shadow-sm p-3">
-          <p className="text-xs font-semibold text-[#10454f] mb-2">Look out for</p>
-          <div className="flex flex-wrap gap-1.5">
+      {mode === 'roster' && lookOutFor.length > 0 && !search && (
+        <section aria-label="Look out for" className="w-full max-w-5xl mx-auto px-4 pt-4">
+          <h2 className="text-lg font-bold text-[#10454f] mb-2">Look out for</h2>
+          <div className="flex flex-wrap gap-2">
             {lookOutFor.map((p) => {
               const note = notes[p.id]
               return (
@@ -455,12 +613,12 @@ export default function AttendancePage() {
                     setFilter('all')
                     setSearch(`${p.first_name} ${p.last_name}`)
                   }}
-                  className={`px-2.5 py-1 rounded-full text-xs font-medium ${
-                    note.kind === 'first' ? 'bg-amber-50 text-amber-800' : 'bg-[#3a9ca1]/10 text-[#1f6d73]'
+                  className={`checkin-focus min-h-12 px-4 rounded-xl text-lg font-semibold ${
+                    note.kind === 'first' ? 'bg-[#fbe3b5] text-[#5c3a06]' : 'bg-[#dcefee] text-[#10454f]'
                   }`}
                 >
                   {p.first_name} {p.last_name}
-                  <span className="font-normal opacity-75"> · {noteLabel(note)}</span>
+                  <span className="font-normal">, {noteLabel(note).toLowerCase()}</span>
                 </button>
               )
             })}
@@ -469,122 +627,88 @@ export default function AttendancePage() {
       )}
 
       {/* People List */}
-      {mode === 'roster' && <div className="flex-1 px-4 mt-4 pb-24 space-y-2">
-        {filteredPeople.length === 0 ? (
-          <div className="text-center py-12 text-gray-400">
-            <svg className="w-12 h-12 mx-auto mb-3 opacity-50" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-            </svg>
-            <p className="font-medium">No people found</p>
-            <p className="text-sm mt-1">Try a different search or filter</p>
-          </div>
-        ) : (
-          filteredPeople.map((person) => {
-            const isChecked = checkedIn.has(person.id)
-            const isVisitor = person.membership_status === 'visitor'
-            return (
-              <button
-                key={person.id}
-                onClick={() => toggleCheckIn(person.id)}
-                className={`w-full flex items-center gap-2.5 p-2.5 rounded-xl transition-all active:scale-[0.98] ${
-                  isChecked
-                    ? 'bg-[#3a9ca1]/10 border-2 border-[#3a9ca1]/30'
-                    : 'bg-white shadow-sm border-2 border-transparent'
-                }`}
-              >
-                {/* Avatar */}
-                <div
-                  className={`w-10 h-10 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
-                    isChecked
-                      ? 'bg-[#3a9ca1] text-white'
-                      : isVisitor
-                        ? 'bg-amber-100 text-amber-700'
-                        : 'bg-[#10454f]/10 text-[#10454f]'
-                  }`}
+      {mode === 'roster' && (
+        <div className="w-full max-w-5xl mx-auto flex-1 px-4 pt-4 pb-32">
+          {filteredPeople.length > 0 ? (
+            <ul className="grid gap-2.5 md:grid-cols-2">{filteredPeople.map(personRow)}</ul>
+          ) : search.trim() ? (
+            <>
+              {others.length > 0 && (
+                <>
+                  <h2 className="mb-2 text-lg font-bold text-[#10454f]">Also in the directory</h2>
+                  <ul className="mb-8 grid gap-2.5 md:grid-cols-2">{others.map(personRow)}</ul>
+                </>
+              )}
+              <div className="py-4 text-center">
+                <p className="text-xl text-[#10454f]">
+                  {others.length > 0 ? 'Not who you need?' : `No one found for “${search.trim()}”.`}
+                </p>
+                <button
+                  onClick={() => addVisitor(search.trim())}
+                  className="checkin-focus mt-4 min-h-16 rounded-2xl border-2 border-[#1f6d73] bg-white px-6 text-xl font-semibold text-[#10454f]"
                 >
-                  {isChecked ? (
-                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
-                    </svg>
-                  ) : (
-                    getInitials(person)
-                  )}
-                </div>
+                  Add as a visitor
+                </button>
+              </div>
+            </>
+          ) : (
+            <p className="py-10 text-center text-xl text-[#10454f]">
+              {filter === 'checked'
+                ? 'No one is checked in yet.'
+                : filter === 'visitors'
+                  ? 'No visitors on the list.'
+                  : filter === 'not_checked'
+                    ? 'Everyone on the list is here.'
+                    : 'The list is empty.'}
+            </p>
+          )}
+        </div>
+      )}
 
-                {/* Name & Status */}
-                <div className="flex-1 text-left min-w-0">
-                  <p className={`text-sm font-semibold truncate ${isChecked ? 'text-[#1f6d73]' : 'text-[#10454f]'}`}>
-                    {person.first_name} {person.last_name}
-                  </p>
-                  {isChecked && notes[person.id] ? (
-                    <span
-                      className={`text-xs px-2 py-0.5 rounded-full ${
-                        notes[person.id].kind === 'first'
-                          ? 'text-amber-700 bg-amber-50'
-                          : 'text-[#1f6d73] bg-[#3a9ca1]/15'
-                      }`}
-                    >
-                      {noteLabel(notes[person.id])}
-                    </span>
-                  ) : (
-                    isVisitor && (
-                      <span className="text-xs text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">
-                        Visitor
-                      </span>
-                    )
-                  )}
-                </div>
-
-                {/* Check-in indicator */}
-                <div
-                  className={`w-7 h-7 rounded-full border-2 flex items-center justify-center shrink-0 transition-all ${
-                    isChecked
-                      ? 'border-[#3a9ca1] bg-[#3a9ca1]'
-                      : 'border-gray-300'
-                  }`}
-                >
-                  {isChecked && (
-                    <svg className="w-3.5 h-3.5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
-                    </svg>
-                  )}
-                </div>
-              </button>
-            )
-          })
-        )}
-      </div>}
-
-      {/* FAB - Add Visitor (roster mode only) */}
-      {mode === 'roster' && <button
-        onClick={() => setShowVisitorSheet(true)}
-        className="fixed bottom-6 right-6 w-16 h-16 bg-[#3a9ca1] text-white rounded-full shadow-lg flex items-center justify-center active:scale-90 transition-transform z-40"
-      >
-        <svg className="w-8 h-8" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
-        </svg>
-      </button>}
+      {mode === 'roster' && (
+        <button
+          onClick={() => addVisitor()}
+          className="checkin-focus fixed bottom-[max(1.25rem,env(safe-area-inset-bottom))] right-4 z-40 flex min-h-16 items-center gap-2 rounded-2xl bg-[#10454f] px-6 text-xl font-semibold text-white shadow-lg"
+        >
+          <svg className="w-7 h-7" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 5v14M5 12h14" />
+          </svg>
+          Add visitor
+        </button>
+      )}
 
       {/* New Visitor Sheet */}
       <NewVisitorSheet
+        key={visitorName}
+        initialName={visitorName}
         open={showVisitorSheet}
         onClose={() => setShowVisitorSheet(false)}
         onSave={handleNewVisitor}
       />
 
+      {confirmUndo && (
+        <ConfirmUndoDialog
+          name={`${confirmUndo.first_name} ${confirmUndo.last_name}`}
+          onClose={(undo) => {
+            setConfirmUndo(null)
+            if (undo) undoCheckIn(confirmUndo)
+          }}
+        />
+      )}
+
       {/* Greeting cue: someone to greet just checked in */}
       {cue && (
-        <div className="fixed bottom-24 left-4 right-4 z-50" role="status">
+        <div className="fixed bottom-28 left-4 right-4 z-50 mx-auto max-w-xl" role="status">
           <button
             onClick={() => setCue(null)}
             className={`w-full text-left px-5 py-4 rounded-2xl shadow-xl toast-in border-l-8 ${
               cue.note.kind === 'first' ? 'bg-white border-amber-400' : 'bg-white border-[#3a9ca1]'
             }`}
           >
-            <p className="text-lg font-bold text-[#10454f]">
+            <p className="text-2xl font-bold text-[#10454f]">
               {cue.note.kind === 'first' ? `${cue.name} is here for the first time` : `Welcome back, ${cue.name}`}
             </p>
-            <p className="text-sm text-gray-600 mt-0.5">
+            <p className="text-lg text-[#10454f] mt-1">
               {cue.note.kind === 'first'
                 ? 'Introduce yourself and help them find their way around.'
                 : cue.note.weeks >= 52
@@ -597,15 +721,24 @@ export default function AttendancePage() {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-24 left-4 right-4 z-50">
-          <div className="bg-[#10454f] text-white px-6 py-4 rounded-2xl shadow-xl toast-in flex items-center gap-3">
-            <svg className="w-6 h-6 text-[#3a9ca1] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-            </svg>
-            <p className="font-medium">{toast}</p>
+        <div className="fixed bottom-28 left-4 right-4 z-50 mx-auto max-w-xl" role={toast.error ? 'alert' : 'status'}>
+          <div
+            className={`flex min-h-16 items-center gap-3 rounded-2xl py-2 pl-5 pr-3 text-white shadow-xl toast-in ${
+              toast.error ? 'bg-[#9b1c1c]' : 'bg-[#10454f]'
+            }`}
+          >
+            <p className="flex-1 text-xl font-semibold leading-tight">{toast.message}</p>
+            {toast.undo && (
+              <button
+                onClick={() => undoCheckIn(toast.undo!)}
+                className="checkin-focus min-h-12 rounded-xl bg-white px-5 text-lg font-bold text-[#10454f]"
+              >
+                Undo
+              </button>
+            )}
           </div>
         </div>
       )}
-    </div>
+    </main>
   )
 }

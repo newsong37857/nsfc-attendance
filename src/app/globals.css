@@ -111,3 +111,14 @@ body {
 }
 .kids-key:active { background: #e8f2f1; border-color: #3a9ca1; }
 .kids-key:focus-visible, .kids-focus:focus-visible { outline: 4px solid #3a9ca1; outline-offset: 3px; }
+
+/* ---- Greeter and self check-in ---- */
+.checkin-focus { touch-action: manipulation; }
+.checkin-focus:focus-visible { outline: 4px solid #3a9ca1; outline-offset: 2px; }
+
+.checkin-dialog::backdrop {
+  background: rgb(0 0 0 / 0.55);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.checkin-dialog:modal { overscroll-behavior: contain; }
