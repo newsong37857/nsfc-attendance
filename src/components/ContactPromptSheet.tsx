@@ -5,7 +5,7 @@ import { apiSend } from '@/lib/api'
 import type { ContactPrompt } from '@/lib/contact-prompt'
 
 const INPUT =
-  'w-full px-4 py-3 bg-gray-50 rounded-xl text-[#10454f] text-lg placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-[#3a9ca1]/30'
+  'checkin-focus w-full min-h-16 px-4 bg-white border-2 border-[#9fbfbc] rounded-xl text-[#10454f] text-2xl placeholder-[#5b7a78]'
 
 // On a shared lobby device, close by itself if the person walks away.
 const IDLE_CLOSE_MS = 90_000
@@ -80,7 +80,7 @@ export default function ContactPromptSheet({
   return (
     <div className="fixed inset-0 z-50">
       <div className="absolute inset-0 bg-black/50 fade-in" onClick={dismiss} />
-      <div className="absolute bottom-0 left-0 right-0 bg-white rounded-t-3xl slide-up max-h-[90vh] overflow-y-auto">
+      <div className="absolute bottom-0 left-0 right-0 bg-white rounded-t-3xl slide-up max-h-[92vh] overflow-y-auto mx-auto max-w-2xl">
         <div className="flex justify-center pt-3 pb-2">
           <div className="w-10 h-1 bg-gray-300 rounded-full" />
         </div>
@@ -92,19 +92,19 @@ export default function ContactPromptSheet({
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
               </svg>
             </div>
-            <h2 className="text-xl font-bold text-[#10454f]">Thanks, {firstName}!</h2>
-            <p className="text-gray-500 mt-1">You&apos;re all set.</p>
+            <h2 className="text-3xl font-bold text-[#10454f]">Thanks, {firstName}!</h2>
+            <p className="text-xl text-[#1f6d73] mt-1">You&apos;re all set.</p>
           </div>
         ) : (
           <div className="px-6 pb-8">
-            <h2 className="text-xl font-bold text-[#10454f] mb-1">Welcome, {firstName}!</h2>
-            <p className="text-gray-500 mb-5">
+            <h2 className="text-3xl font-bold text-[#10454f] mb-1">Welcome, {firstName}. You&apos;re checked in!</h2>
+            <p className="text-xl text-[#1f6d73] mb-5">
               Want event reminders and church updates? It only takes a second.
             </p>
 
             {prompt.needsPhone && (
               <div className="mb-3">
-                <label htmlFor="cp-phone" className="text-xs font-medium text-gray-500 mb-1 block">
+                <label htmlFor="cp-phone" className="text-lg font-medium text-[#10454f] mb-1 block">
                   Mobile number
                 </label>
                 <input
@@ -122,7 +122,7 @@ export default function ContactPromptSheet({
 
             {prompt.needsEmail && (
               <div className="mb-4">
-                <label htmlFor="cp-email" className="text-xs font-medium text-gray-500 mb-1 block">
+                <label htmlFor="cp-email" className="text-lg font-medium text-[#10454f] mb-1 block">
                   Email
                 </label>
                 <input
@@ -146,9 +146,9 @@ export default function ContactPromptSheet({
                     type="checkbox"
                     checked={smsConsent}
                     onChange={(e) => setSmsConsent(e.target.checked)}
-                    className="mt-1 h-5 w-5 shrink-0 accent-[#1f6d73]"
+                    className="h-8 w-8 shrink-0 accent-[#1f6d73]"
                   />
-                  <span className="text-sm text-gray-600 leading-snug">
+                  <span className="text-lg text-[#10454f] leading-snug">
                     Text me updates
                     {prompt.phoneLast4 && !phone.trim() && ` at my number ending in ${prompt.phoneLast4}`}
                     . I agree to receive text messages from New Song Fellowship Church. Up to 4
@@ -164,33 +164,33 @@ export default function ContactPromptSheet({
                     type="checkbox"
                     checked={emailConsent}
                     onChange={(e) => setEmailConsent(e.target.checked)}
-                    className="mt-1 h-5 w-5 shrink-0 accent-[#1f6d73]"
+                    className="h-8 w-8 shrink-0 accent-[#1f6d73]"
                   />
-                  <span className="text-sm text-gray-600 leading-snug">
+                  <span className="text-lg text-[#10454f] leading-snug">
                     Email me the monthly newsletter and announcements. Unsubscribe anytime.
                   </span>
                 </label>
               )}
               {!(prompt.askSmsConsent && hasPhone) && !(prompt.askEmailConsent && hasEmail) && (
-                <p className="text-sm text-gray-500">
+                <p className="text-lg text-[#10454f]">
                   Enter a number or email above to choose how we keep in touch.
                 </p>
               )}
             </div>
 
-            {error && <p className="text-sm text-red-600 mb-3 text-center">{error}</p>}
+            {error && <p role="alert" className="text-lg font-semibold text-[#9b1c1c] mb-3">{error}</p>}
 
             <div className="flex gap-3">
               <button
                 onClick={dismiss}
-                className="flex-1 py-4 border-2 border-gray-200 text-gray-500 rounded-2xl font-semibold transition-all active:scale-95"
+                className="checkin-focus flex-1 min-h-16 border-2 border-[#1f6d73] text-[#10454f] rounded-2xl text-xl font-semibold"
               >
                 Not now
               </button>
               <button
                 onClick={save}
                 disabled={!canSave || saving}
-                className="flex-1 py-4 bg-[#3a9ca1] text-white rounded-2xl font-semibold disabled:opacity-30 transition-all active:scale-95"
+                className="checkin-focus flex-1 min-h-16 bg-[#1f6d73] text-white rounded-2xl text-xl font-semibold disabled:bg-[#5f8f8c]"
               >
                 {saving ? 'Saving...' : 'Save'}
               </button>
